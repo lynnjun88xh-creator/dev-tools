@@ -13,6 +13,8 @@
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @run-at       document-idle
+// @updateURL    https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/refs/heads/main/质检录入助手v5.3.8.user.js
+// @downloadURL  https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/refs/heads/main/质检录入助手v5.3.8.user.js
 // ==/UserScript==
 
 (function () {
