@@ -1,0 +1,38 @@
+# 通用临时文件
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+.venv/
+.env
+.env.local
+
+# 脚本运行输出
+output/
+build/
+dist/
+
+# 编辑器配置
+.idea/
+.vscode/
+*.suo
+*.user
+*.userosscache
+
+# 密钥、配置（防止不小心提交敏感配置）
+secret*
+*secret*
+*.key
+*.pem
