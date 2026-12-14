@@ -1,32 +1,30 @@
 // ==UserScript==
 // @name         质检录入助手（平台 + 飞书协同）
-// @namespace    http://tampermonkey.net/qahelper/
-// @version      5.3.8
-// @description  平台页读数据ID/总分段数/驳回明细，自动判定是否有误，输出六列；飞书页自动搜索ID，点一下质检日期格即自动粘贴六列。v5.3.8：胶囊浅色 UI（关节轨道 + 可收起说明 + 收起态迷你操作条 + 分段条三色状态 + 面板内容居中）。
-// @author       WorkBuddy
-// @match        *://*.x2robot.com/*
-// @match        *://x2robot.com/*
-// @match        *://*.feishu.cn/*
-// @match        *://feishu.cn/*
-// @grant        GM_setClipboard
-// @grant        GM_getValue
-// @grant        GM_setValue
-// @grant        GM_addValueChangeListener
-// @run-at       document-idle
-// @updateURL    https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/refs/heads/main/质检录入助手v5.3.8.user.js
-// @downloadURL  https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/refs/heads/main/质检录入助手v5.3.8.user.js
+// @namespace    http://tampermonkey.net/
+// @version      6.0
+// @description  质检录入助手，平台 + 飞书协同
+// @author       lynnjun88xh-creator
+// @match        *://*/*
+// @grant        none
+// @updateURL    https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/main/质检录入助手（平台 + 飞书协同）V6.0.user.js
+// @downloadURL  https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/main/质检录入助手（平台 + 飞书协同）V6.0.user.js
 // ==/UserScript==
+
+
 
 (function () {
   'use strict';
 
-  var SCRIPT_VER = '5.3.8';
+  var SCRIPT_VER = '6.0';
   var PAYLOAD_V = 2;
   var IS_PLATFORM = /x2robot\.com/i.test(location.href);
   var PAYLOAD_KEY = 'qahelper_payload';
   var ALIVE_ID = 'qaHelperAlive';
   var PANEL_ID = 'qaHelperPanel';
   var COL_NAMES = ['质检日期', '质检人', '分段数', '是否有误', '错误数', '错误明细'];
+  // 新表（第二张表）八列：姓名 / 日期 / 标注ID / 初始分段数 / 初检通过分段数 / 多次质检通过分段数 / 任务时长(秒) / 是否通过
+  var B_COL_NAMES = ['姓名', '日期', '标注ID', '初始分段数', '初检通过分段数', '多次质检通过分段数', '任务时长(秒)', '是否通过'];
+  var PANEL_MODE_KEY = 'qa_panel_mode';
 
   // ============================================================
   // 注入自证
@@ -346,7 +344,22 @@
     // 飞书：状态/六列/底栏全收起，只留大按钮 + 三小按钮 + 一行摘要
     '#qaHelperPanel:not(.compact).collapsed .bd{display:block;padding:0}',
     '#qaHelperPanel:not(.compact).collapsed .acts{margin:0 12px 9px 8px;gap:6px}',
-    '#qaHelperPanel:not(.compact).collapsed .mini-sum{display:block}'
+    '#qaHelperPanel:not(.compact).collapsed .mini-sum{display:block}',
+    '#qaHelperPanel:not(.compact).collapsed #qahModeBtn,#qaHelperPanel:not(.compact).collapsed .bcopy{display:none}',
+    // ---------- 双模式：B 新表胶囊态 ----------
+    '#qaHelperPanel .bsum{display:none;font-size:9.5px;color:#5A6876;margin:-3px 0 1px;',
+    '  text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '#qaHelperPanel .btn.mode{height:30px;background:linear-gradient(180deg,#F26064 0%,#D9363B 58%,#C22E33 100%);',
+    '  border:1px solid #C22E33;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 3px 10px rgba(217,54,59,.28)}',
+    '#qaHelperPanel .btn.mode:hover{filter:brightness(1.03)}',
+    '#qaHelperPanel .btn.mode .ic{color:#FFD23F}',
+    '#qaHelperPanel.mode-b .btn.mode{background:linear-gradient(180deg,#F26064 0%,#D9363B 58%,#C22E33 100%);',
+    '  box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 3px 10px rgba(217,54,59,.28);color:#fff}',
+    '#qaHelperPanel.mode-b .btn.mode .ic{color:#FFD23F}',
+    '#qaHelperPanel.mode-b .card6,#qaHelperPanel.mode-b .trio,#qaHelperPanel.mode-b #qahAutoAll,',
+    '  #qaHelperPanel.mode-b #qahStat,#qaHelperPanel.mode-b #qahSum{display:none}',
+    '#qaHelperPanel.mode-b .bsum{display:block}',
+    '#qaHelperPanel.mode-b .bcopy{display:block}'
   ].join('\n');
 
   function buildPanel(title, bodyHtml, compact, joint2) {
@@ -763,6 +776,30 @@
       if (!seg && info.total) seg = String(info.total);
       return { id: id, seg: seg, info: info };
     }
+    // 读取视频总时长（秒）：优先原生 <video>.duration；兜底解析播放器时间文字「当前/总分:秒:帧」；
+    // 都读不到返回空串（B 模式 H 列留空，不硬填）。末段为帧/百分秒，不计入秒数。
+    function readVideoSec() {
+      var v = null;
+      try {
+        var ds = allDocs();
+        for (var di = 0; di < ds.length && !v; di++) v = ds[di].querySelector('video');
+        if (!v) v = document.querySelector('video');
+      } catch (e) {}
+      if (v) {
+        try {
+          var d = Number(v.duration);
+          if (isFinite(d) && d > 0) return Math.round(d);
+        } catch (e) {}
+      }
+      var text = getPlatformText();
+      // 三段式：分:秒:帧 / 分:秒:帧
+      var m = text.match(/(\d{1,3}):(\d{1,2}):(\d{1,2})\s*\/\s*(\d{1,3}):(\d{1,2}):(\d{1,2})/);
+      if (m) return parseInt(m[4], 10) * 60 + parseInt(m[5], 10);
+      // 两段式兜底：分:秒 / 分:秒
+      m = text.match(/(\d{1,3}):(\d{1,2})\s*\/\s*(\d{1,3}):(\d{1,2})/);
+      if (m) return parseInt(m[3], 10) * 60 + parseInt(m[4], 10);
+      return '';
+    }
     function buildPayload() {
       var p = readPlatform();
       var rej = p.info.rejected;
@@ -778,11 +815,15 @@
         verdict: verdict,
         rej: rej.map(function (r) { return { num: r.num, reason: r.reason }; }),
         cols: [fmtDate(), CFG.person, p.seg, verdict, String(errCount), detail],
+        durSec: readVideoSec(),
         ts: Date.now()
       };
     }
 
     var lastSig = '';
+    // 完成后自动读取六列：同一条任务只触发一次，DATA ID 变化即复位
+    var autoCopied = false;
+    var autoTaskId = '';
     function escHtml(s) {
       return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
@@ -865,6 +906,9 @@
       if (!force && sig === lastSig) return;
       lastSig = sig;
 
+      // 切到下一条任务（DATA ID 变化）后，复位自动读取标记
+      if (p.id && p.id !== autoTaskId) { autoTaskId = p.id; autoCopied = false; }
+
       elId.textContent = p.id || '未读到（请停在任务详情页）';
       elSeg.textContent = p.seg || '-';
       elRej.textContent = info.rejected.length ? (info.rejected.length + ' 个') : '0 个';
@@ -884,6 +928,15 @@
       if (elProg) elProg.textContent = total > 0 ? (done + ' / ' + total + ' 段已处理') : '未识别分段';
 
       renderRejList(info.rejected);
+
+      // 全部分段处理完（未完成=0，驳回也算已处理）后自动读取一次六列；同一条任务只触发一次
+      if (!autoCopied && p.id && info.total > 0 && info.unfinished === 0) {
+        autoCopied = true;
+        saveCfg();
+        gmClip(payload.cols.join('\t'));
+        gmSet(PAYLOAD_KEY, JSON.stringify(payload));
+        notify('已自动读取六列：' + payload.cols.join(' | '));
+      }
     }
 
     document.getElementById('qahCopy').addEventListener('click', function () {
@@ -1190,6 +1243,7 @@
       L.push('读取到的数据ID=' + (p.id || '空'));
       L.push('读取到的分段数=' + (p.seg || '空'));
       L.push('六列=' + buildPayload().cols.join(' | '));
+      L.push('视频总时长(秒)=' + (buildPayload().durSec === '' ? '读不到（留空）' : buildPayload().durSec));
       L.push('快捷键=' + (KEY_ON ? '开（W/S 上下分段 · F 回放 · A 通过 · D 驳回 · Q 下一个未完成 · 原因框 Enter 确认驳回）' : '关'));
       var curC = currentCard();
       L.push('正在编辑标记=' + (badgeSeen ? '可用（以它判断切段是否成功）' : '未发现（不做校验，只滚动）'));
@@ -1216,7 +1270,10 @@
       '</div>',
       '<div class="acts">',
       '  <div class="mini-sum" id="qahSum">—</div>',
+      '  <div class="bsum hidden" id="qahBSum">—</div>',
       '  <button class="btn pri" id="qahAutoAll">🚀 一键粘贴到当前格</button>',
+      '  <button class="btn mode" id="qahModeBtn"><span class="ic">⚡</span><span class="tx">切换模式（老表）</span></button>',
+      '  <button class="sbtn bcopy hidden" id="qahCopyB">📋 复制新表八列</button>',
       '  <div class="trio">',
       '    <button class="sbtn" id="qahCopy">📋 复制六列</button>',
       '    <button class="sbtn" id="qahReload">↻ 刷新</button>',
@@ -1235,9 +1292,10 @@
       '  <button class="hbtn" id="qahHelpToggle">⌨ 使用说明 ⌄</button></div>',
       '<div class="help hidden" id="qahHelp">',
       '  <div class="row"><span class="k">1</span><span class="t">平台页点「读取六列」，回这里等状态变绿</span></div>',
-      '  <div class="row"><span class="k">2</span><span class="t">点 <b>🚀 一键粘贴</b>，脚本自动搜 ID（最多 60 秒）</span></div>',
+      '  <div class="row"><span class="k">2</span><span class="t">老表：点 <b>🚀 一键粘贴</b>，脚本自动搜 ID（最多 60 秒）</span></div>',
       '  <div class="row"><span class="k">3</span><span class="t">单击命中行的<b>质检日期</b>格（不要双击），自动粘贴六列</span></div>',
-      '  <div class="row"><span class="k">兜底</span><span class="t">没填进去就按 <b>Ctrl+V</b>，或点「📋 复制六列」手动粘</span></div>',
+      '  <div class="row"><span class="k">新表</span><span class="t">点 <b>⚡ 切换模式</b> 到新表八列：已复制八列，点中<b>姓名</b>格后手动 Ctrl+V</span></div>',
+      '  <div class="row"><span class="k">兜底</span><span class="t">没填进去就按 <b>Ctrl+V</b>，或点「📋 复制」手动粘</span></div>',
       '</div>'
     ].join(''), false, 262);
     toggleBox('qahDiagToggle', 'qahDiagBox');
@@ -1245,6 +1303,45 @@
     var elId = document.getElementById('qahId');
     var elPrev = document.getElementById('qahPrev');
     var current = null;
+    var panel = document.getElementById(PANEL_ID);
+    var gridTarget = null;
+    // A=老表（六列） B=新表（八列），模式记本地，刷新保持
+    var mode = String(gmGet(PANEL_MODE_KEY, 'A')) === 'B' ? 'B' : 'A';
+
+    // 新表八列：姓名=质检人 / 日期=今天 / 标注ID / 初始分段数 / 初检通过=分段数−驳回数 /
+    // 多次质检通过=空 / 任务时长秒=durSec / 是否通过=驳回0→是，否则否
+    function bRow() {
+      if (!current) return null;
+      var seg = Number(current.seg) || 0;
+      var err = Number(current.err) || 0;
+      var pass = seg - err;
+      var dur = (current.durSec === '' || current.durSec == null) ? '' : String(current.durSec);
+      return [
+        CFG.person, fmtDate(), current.id || '', String(seg),
+        String(pass), '', dur, err === 0 ? '是' : '否'
+      ];
+    }
+    function bRowText() { var r = bRow(); return r ? r.join('\t') : ''; }
+    function renderBSum() {
+      var el = document.getElementById('qahBSum');
+      if (!el) return;
+      if (!current) { el.textContent = '—'; return; }
+      var seg = Number(current.seg) || 0, err = Number(current.err) || 0;
+      el.textContent = (current.id || '-') + ' · ' + (seg - err) + '/' + seg;
+    }
+    function paintMode() {
+      if (!panel) return;
+      panel.classList.toggle('mode-b', mode === 'B');
+      var mb = document.getElementById('qahModeBtn');
+      if (mb) mb.innerHTML = mode === 'B'
+        ? '<span class="ic">⚡</span><span class="tx">切换模式（新表）</span>'
+        : '<span class="ic">⚡</span><span class="tx">切换模式（老表）</span>';
+      var bs = document.getElementById('qahBSum');
+      if (bs) bs.classList.toggle('hidden', mode !== 'B');
+      var cb = document.getElementById('qahCopyB');
+      if (cb) cb.classList.toggle('hidden', mode !== 'B');
+      renderBSum();
+    }
 
     function stat(msg, kind) {
       var el = document.getElementById('qahStat');
@@ -1268,6 +1365,7 @@
           ? [cols[0], cols[1], cols[2] + ' 段', cols[3] + (cols[4] ? ' · ' + cols[4] + ' 错' : '')].join(' · ')
           : '六列还不完整';
       }
+      renderBSum();
       if (!elPrev) return;
       elPrev.innerHTML = cols.map(function (c, i) {
         var v = String(c == null ? '' : c);
@@ -1348,6 +1446,34 @@
       stat('六列已复制到剪贴板，点中日期格后按 Ctrl+V 即可', 'ok');
       notify('已复制：' + current.cols.join(' | '));
     });
+
+    // ===== 模式切换：A 老表六列 / B 新表八列 =====
+    function prepareB() {
+      if (!current || !current.id) { stat('还没有平台数据：请先在平台点「读取六列」', 'warn'); return; }
+      var t = bRowText();
+      gmClip(t);
+      stat('八列已复制：点中姓名（B列）格后按 Ctrl+V 粘贴', 'ok');
+      dlog('[B] 八列=' + t.replace(/\t/g, ' | '));
+    }
+    document.getElementById('qahModeBtn').addEventListener('click', function () {
+      mode = mode === 'A' ? 'B' : 'A';
+      gmSet(PANEL_MODE_KEY, mode);
+      paintMode();
+      if (mode === 'B') prepareB();
+      notify(mode === 'B' ? '已切到新表（八列）：点中姓名格后 Ctrl+V 粘贴' : '已切到老表（六列）');
+    });
+
+    // B 模式独立手动复制按钮（保留兜底；不调搜索框）
+    document.getElementById('qahCopyB').addEventListener('click', function () {
+      if (!current || !current.id) { notify('还没有平台数据', true); return; }
+      var t = bRowText();
+      gmClip(t);
+      stat('新表八列已复制，点中姓名格后按 Ctrl+V', 'ok');
+      notify('已复制新表八列：' + t.replace(/\t/g, ' | '));
+    });
+
+    // B 模式：取消点格自动粘贴；切换时已复制八列到剪贴板，手动 Ctrl+V
+    paintMode();
 
     // ===== 表格内容查找（Ctrl+F）浮层识别 =====
     function inTableFindBox(el) {
@@ -1499,6 +1625,57 @@
       try { console.log('[质检助手] ' + s); } catch (e) {}
     }
 
+    // 通用点格铺写：A 六列 / B 八列共用同一套目标定位与 paste 派发
+    function pasteRow(rowText, aimX, aimY, label) {
+      var mr = mainRect();
+      var fc4 = cellFocusables();
+      var ed4 = cellEditor(mr);
+      if (ed4 && ed4.el) fc4 = fc4.concat([ed4.el]);
+      function distToAim(el) {
+        try {
+          var r = el.getBoundingClientRect();
+          return Math.abs(r.left + r.width / 2 - aimX) + Math.abs(r.top + r.height / 2 - aimY);
+        } catch (e) { return 1e9; }
+      }
+      var near = null, best = 1e9;
+      for (var ci = 0; ci < fc4.length; ci++) {
+        var c4 = fc4[ci];
+        if (!c4 || !c4.getBoundingClientRect) continue;
+        var d4 = distToAim(c4);
+        if (d4 < best) { best = d4; near = c4; }
+      }
+      var ae0 = document.activeElement;
+      dlog('[8] ① 目标基准=(' + aimX + ',' + aimY + ') | 候选载体=' + fc4.length +
+           ' | 最近距离=' + (best === 1e9 ? '无' : Math.round(best) + 'px') +
+           ' | 粘贴前焦点=' + focusDesc(ae0));
+      dlog('[8a] 剪贴板' + label + '=' + rowText.replace(/\t/g, ' | '));
+      dlog('[8b] 格子输入框=' + rectDesc(ed4));
+      // 查找框、单选下拉搜索框、面板输入框一律不能当粘贴目标
+      var BAD = /findpanel|find-input|askbase|qaHelper|b-select-search|select-input|dropdown|popover/i;
+      var t = null, how = '', pn2 = document.getElementById(PANEL_ID);
+      var edd = ed4 && ed4.el ? distToAim(ed4.el) : 1e9;
+      if (ed4 && ed4.el && edd <= 260) {
+        t = ed4.el; how = '格子编辑器(距基准' + Math.round(edd) + 'px)';
+      }
+      if (!t && ae0 && ae0 !== document.body && !(pn2 && pn2.contains(ae0)) &&
+          !BAD.test(focusDesc(ae0))) { t = ae0; how = '飞书点击后自身焦点'; }
+      if (!t && near && best <= 260 && !BAD.test(focusDesc(near))) {
+        t = near; how = '坐标最近载体(未focus)';
+      }
+      if (!t && gridTarget) { t = gridTarget; how = '表格canvas'; }
+      var weak = false;
+      if (!t) {
+        t = mainCanvasEl(); how = '表格canvas(兜底)'; weak = true;
+        dlog('[8] 无可靠粘贴目标，改用 canvas 兜底并提示 Ctrl+V');
+      }
+      var ok = t ? firePaste(rowText, t) : false;
+      dlog('[8] ② 粘贴目标=' + focusDesc(t) + ' | 来源=' + how + ' | 派发=' + ok);
+      dlog('===== 结束 =====');
+      if (ok && !weak) stat('已粘贴' + label + ' ✓ 请核对；若没填入，直接按 Ctrl+V', 'ok');
+      else stat('自动粘贴可能未生效：剪贴板已是' + label + '，请点中格按 Ctrl+V', 'warn');
+      notify(ok ? ('已尝试自动粘贴' + label + '，请核对') : '自动粘贴未生效，请按 Ctrl+V', !ok);
+    }
+
     // ===== 🚀 一键半自动 =====
     // canvas 坐标推算、合成点击、方向键在 v4.7/v4.8 已证伪：
     // 真实鼠标点格会让飞书把焦点交给该格生成的 calendar-picker-input，
@@ -1515,7 +1692,6 @@
       }
       var id = current.id;
       var tabText = current.cols.join('\t');
-      var gridTarget = null;
       gmClip(tabText);
       stat('① 正在自动调出查找框并搜索ID…');
       diagLines = [];
@@ -1571,55 +1747,7 @@
       }
 
       // 阶段2：回车定位 → 等用户真实点格 → 自动粘贴六列
-      function pasteCols(aimX, aimY) {
-        var mr = mainRect();
-        var fc4 = cellFocusables();
-        var ed4 = cellEditor(mr);
-        if (ed4 && ed4.el) fc4 = fc4.concat([ed4.el]);
-        function distToAim(el) {
-          try {
-            var r = el.getBoundingClientRect();
-            return Math.abs(r.left + r.width / 2 - aimX) + Math.abs(r.top + r.height / 2 - aimY);
-          } catch (e) { return 1e9; }
-        }
-        var near = null, best = 1e9;
-        for (var ci = 0; ci < fc4.length; ci++) {
-          var c4 = fc4[ci];
-          if (!c4 || !c4.getBoundingClientRect) continue;
-          var d4 = distToAim(c4);
-          if (d4 < best) { best = d4; near = c4; }
-        }
-        var ae0 = document.activeElement;
-        dlog('[8] ① 目标基准=(' + aimX + ',' + aimY + ') | 候选载体=' + fc4.length +
-             ' | 最近距离=' + (best === 1e9 ? '无' : Math.round(best) + 'px') +
-             ' | 粘贴前焦点=' + focusDesc(ae0));
-        dlog('[8a] 剪贴板六列=' + tabText.replace(/\t/g, ' | '));
-        dlog('[8b] 日期格输入框=' + rectDesc(ed4));
-        // 查找框、单选下拉搜索框、面板输入框一律不能当粘贴目标
-        var BAD = /findpanel|find-input|askbase|qaHelper|b-select-search|select-input|dropdown|popover/i;
-        var t = null, how = '', pn2 = document.getElementById(PANEL_ID);
-        var edd = ed4 && ed4.el ? distToAim(ed4.el) : 1e9;
-        if (ed4 && ed4.el && edd <= 260) {
-          t = ed4.el; how = '日期格编辑器(距基准' + Math.round(edd) + 'px)';
-        }
-        if (!t && ae0 && ae0 !== document.body && !(pn2 && pn2.contains(ae0)) &&
-            !BAD.test(focusDesc(ae0))) { t = ae0; how = '飞书点击后自身焦点'; }
-        if (!t && near && best <= 260 && !BAD.test(focusDesc(near))) {
-          t = near; how = '坐标最近载体(未focus)';
-        }
-        if (!t && gridTarget) { t = gridTarget; how = '表格canvas'; }
-        var weak = false;
-        if (!t) {
-          t = mainCanvasEl(); how = '表格canvas(兜底)'; weak = true;
-          dlog('[8] 无可靠粘贴目标，改用 canvas 兜底并提示 Ctrl+V');
-        }
-        var ok = t ? firePaste(tabText, t) : false;
-        dlog('[8] ② 粘贴目标=' + focusDesc(t) + ' | 来源=' + how + ' | 派发=' + ok);
-        dlog('===== 结束 =====');
-        if (ok && !weak) stat('已粘贴六列 ✓ 请核对命中行；若没填入，直接按 Ctrl+V', 'ok');
-        else stat('自动粘贴可能未生效：剪贴板已是六列，请点中日期格按 Ctrl+V', 'warn');
-        notify(ok ? '已尝试自动粘贴六列，请核对' : '自动粘贴未生效，请按 Ctrl+V', !ok);
-      }
+      function pasteCols(aimX, aimY) { pasteRow(tabText, aimX, aimY, '六列'); }
 
       function stage3Fill() {
         notify('已搜索ID，等待飞书定位…');
@@ -1682,6 +1810,8 @@
       L.push('数据版本=' + (current ? String(current.v || 1) : '无') +
              ' | 列数=' + (current && current.cols ? current.cols.length : 0));
       L.push('六列=' + (current && current.cols ? current.cols.join(' | ') : '无'));
+      L.push('新表八列=' + (current ? bRow().join(' | ') : '无'));
+      L.push('面板模式=' + (mode === 'B' ? 'B 新表' : 'A 老表'));
       L.push('GM共享数据=' + (gmGet(PAYLOAD_KEY) ? '已有' : '为空（平台页未点读取并复制）'));
       L.push('===== 结束 =====');
       diagDump(L, 'qahDiagOut');
@@ -1701,7 +1831,7 @@
       if (!id) { notify('请先填数据ID', true); return; }
       current = { v: PAYLOAD_V, id: id, seg: seg, err: 0, verdict: '否',
         cols: [fmtDate(), gmGet('qa_person', '邹林均'), seg, '否', '0', ''],
-        ts: Date.now() };
+        durSec: '', ts: Date.now() };
       gmSet(PAYLOAD_KEY, JSON.stringify(current));
       render();
       stat('已手动指定数据：' + id + '（按无错误生成，驳回数请自行核对）', 'ok');
