@@ -1,21 +1,28 @@
 // ==UserScript==
 // @name         质检录入助手（平台 + 飞书协同）
 // @namespace    http://tampermonkey.net/
-// @version      6.0
+// @version      6.1
 // @description  质检录入助手，平台 + 飞书协同
 // @author       lynnjun88xh-creator
-// @match        *://*/*
-// @grant        none
-// @updateURL    https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/main/质检录入助手（平台 + 飞书协同）V6.0.user.js
-// @downloadURL  https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/main/质检录入助手（平台 + 飞书协同）V6.0.user.js
+// @match        *://*.x2robot.com/*
+// @match        *://x2robot.com/*
+// @match        *://*.feishu.cn/*
+// @match        *://feishu.cn/*
+// @grant        GM_setClipboard
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_addValueChangeListener
+// @updateURL    https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/main/质检录入助手（平台 + 飞书协同）V6.1.user.js
+// @downloadURL  https://raw.githubusercontent.com/lynnjun88xh-creator/dev-tools/main/质检录入助手（平台 + 飞书协同）V6.1.user.js
 // ==/UserScript==
+
 
 
 
 (function () {
   'use strict';
 
-  var SCRIPT_VER = '6.0';
+  var SCRIPT_VER = '6.1';
   var PAYLOAD_V = 2;
   var IS_PLATFORM = /x2robot\.com/i.test(location.href);
   var PAYLOAD_KEY = 'qahelper_payload';
